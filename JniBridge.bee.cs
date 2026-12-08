@@ -40,7 +40,7 @@ using NiceIO;
 
 class JniBridge
 {
-    const string kAndroidApi = "android-34";
+    const string kAndroidApi = "android-31";
     const string kJavaVersion = "17";
 
     static class Platform
