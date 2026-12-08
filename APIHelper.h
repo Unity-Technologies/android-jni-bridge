@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include "JNIBridge.h"
 
 #if WINDOWS
@@ -134,19 +135,22 @@ public:
 
 	inline operator jclass()
 	{
-		jclass result = m_Class;
+		jclass result = m_Class.load(std::memory_order_acquire);
 		if (result)
 			return result;
-		return m_Class = jni::FindClass(m_ClassName);
+		return Resolve();
 	}
 
 private:
 	Class(const Class& clazz);
 	Class& operator = (const Class& o);
 
+	jclass Resolve();
+
 private:
 	char*       m_ClassName;
-	Ref<GlobalRefAllocator, jclass> m_Class;
+	// Global ref, set once. Not a Ref<>, because replacing a Ref<> deletes the global ref another thread may be using.
+	std::atomic<jclass> m_Class;
 };
 
 class Object

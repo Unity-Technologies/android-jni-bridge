@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <atomic>
 #include <utility>
 #include <thread>
 
@@ -628,6 +629,74 @@ int main(int argc, char** argv)
 
 		th.join();
 	}
+
+	// -------------------------------------------------------------
+	// jni::Class first used from several threads at once
+	// -------------------------------------------------------------
+	{
+		const int kThreads = 4;
+		const int kIterations = 10000;
+		std::atomic<jni::Class*> current(nullptr);
+		std::atomic<int> generation(0);
+		std::atomic<int> done(0);
+		jclass results[kThreads];
+
+		auto worker = [&](int index)
+		{
+			jni::LocalScope attach;
+			int seen = 0;
+			for (;;)
+			{
+				int g;
+				while ((g = generation.load(std::memory_order_acquire)) == seen) {}
+				if (g < 0)
+					break;
+				seen = g;
+				{
+					jni::LocalScope frame;
+					jclass clazz = *current.load(std::memory_order_acquire);
+					jni::IsSameObject(clazz, clazz); // -Xcheck:jni can report a deleted global ref here
+					results[index] = clazz;
+				}
+				done.fetch_add(1, std::memory_order_acq_rel);
+			}
+		};
+
+		std::thread threads[kThreads];
+		for (int i = 0; i < kThreads; ++i)
+			threads[i] = std::thread(worker, i);
+
+		int failedIteration = 0;
+		for (int i = 1; i <= kIterations && failedIteration == 0; ++i)
+		{
+			// A fresh jni::Class each round, so every round races on first use
+			jni::Class* clazz = new jni::Class("java/lang/Object");
+			current.store(clazz, std::memory_order_release);
+			done.store(0, std::memory_order_release);
+			generation.store(i, std::memory_order_release);
+			while (done.load(std::memory_order_acquire) != kThreads) {}
+
+			jclass cached = *clazz;
+			for (int t = 0; t < kThreads; ++t)
+			{
+				if (results[t] == 0 || results[t] != cached)
+					failedIteration = i;
+			}
+			delete clazz;
+		}
+
+		generation.store(-1, std::memory_order_release);
+		for (int i = 0; i < kThreads; ++i)
+			threads[i].join();
+
+		if (failedIteration != 0)
+		{
+			printf("jni::Class returned a jclass other than the cached one on iteration %d\n", failedIteration);
+			fflush(stdout); // abort() discards buffered output, and stdout is fully buffered when piped
+			abort();
+		}
+	}
+	AbortIfErrors("Failures with jni::Class first used from several threads");
 
 	printf("%s\n", "EOP");
 
