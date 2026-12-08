@@ -692,6 +692,7 @@ int main(int argc, char** argv)
 		if (failedIteration != 0)
 		{
 			printf("jni::Class returned a jclass other than the cached one on iteration %d\n", failedIteration);
+			fflush(stdout); // abort() discards buffered output, and stdout is fully buffered when piped
 			abort();
 		}
 	}
